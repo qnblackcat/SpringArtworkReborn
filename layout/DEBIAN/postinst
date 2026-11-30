@@ -1,0 +1,5 @@
+#!/bin/sh
+# SpringArtworkReborn hooks Spotify, which Sileo does not restart: running ones would keep going
+# without (or with the old) tweak.
+killall -9 Spotify 2>/dev/null
+exit 0

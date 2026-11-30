@@ -2,6 +2,7 @@
 #import <UIKit/UIKit.h>
 #import "SASettingsListController.h"
 #import <notify.h>
+#import <roothide.h>
 #import <substrate.h>
 #import <objc/runtime.h>
 #import <spawn.h>
@@ -32,7 +33,7 @@ static void killProcess(const char *name) {
     pid_t pid;
     int status;
     const char *args[] = { "killall", "-9", name, NULL };
-    posix_spawn(&pid, "/usr/bin/killall", NULL, NULL, (char *const *)args, NULL);
+    posix_spawn(&pid, jbroot("/usr/bin/killall"), NULL, NULL, (char *const *)args, NULL);
     waitpid(pid, &status, WEXITED);
 }
 
@@ -53,18 +54,6 @@ static void respring() {
 
 @interface UISegmentedControl (Missing)
 - (void)selectSegment:(int)index;
-@end
-
-@interface PSSegmentTableCell : PSControlTableCell
-@property (retain) UISegmentedControl *control;
-@end
-
-@interface PSSwitchTableCell : PSControlTableCell
-@property (retain) UISwitch *control;
-@end
-
-@interface PSSliderTableCell : PSControlTableCell
-@property (retain) UISlider *control;
 @end
 
 #define kRequiresRespring @"requiresRespring"
@@ -117,19 +106,19 @@ static void respring() {
                                                                style:UIAlertActionStyleCancel
                                                              handler:^(UIAlertAction *action) {
             NSIndexPath *indexPath = [self indexPathForSpecifier:specifier];
-            PSTableCell *cell = [self tableView:self.table cellForRowAtIndexPath:indexPath];
+            PSTableCell *cell = (PSTableCell *)[self tableView:self.table cellForRowAtIndexPath:indexPath];
             id pickedValue = [self readPreferenceValue:specifier];
 
             if ([cell isKindOfClass:%c(PSSegmentTableCell)]) {
-                PSSegmentTableCell *segmentCell = (PSSegmentTableCell *)cell;
+                PSControlTableCell *segmentCell = (PSControlTableCell *)cell;
                 int segmentIndex = [MSHookIvar<NSArray *>(segmentCell, "_values") indexOfObject:pickedValue];
-                [segmentCell.control selectSegment:segmentIndex];
+                [(UISegmentedControl *)segmentCell.control selectSegment:segmentIndex];
             } else if ([cell isKindOfClass:%c(PSSwitchTableCell)]) {
-                PSSwitchTableCell *switchCell = (PSSwitchTableCell *)cell;
-                [switchCell.control setOn:[pickedValue boolValue] animated:YES];
+                PSControlTableCell *switchCell = (PSControlTableCell *)cell;
+                [(UISwitch *)switchCell.control setOn:[pickedValue boolValue] animated:YES];
             } else if ([cell isKindOfClass:%c(PSSliderTableCell)]) {
-                PSSliderTableCell *sliderCell = (PSSliderTableCell *)cell;
-                [sliderCell.control setValue:[pickedValue floatValue] animated:YES];
+                PSControlTableCell *sliderCell = (PSControlTableCell *)cell;
+                [(UISlider *)sliderCell.control setValue:[pickedValue floatValue] animated:YES];
             }
 
             [self preferenceValueChanged:pickedValue specifier:specifier];
@@ -154,7 +143,7 @@ static void respring() {
         return;
 
     NSIndexPath *indexPath = [self indexPathForSpecifier:specifier];
-    PSTableCell *cell = [self tableView:self.table cellForRowAtIndexPath:indexPath];
+    PSTableCell *cell = (PSTableCell *)[self tableView:self.table cellForRowAtIndexPath:indexPath];
     if (cell) {
         cell.userInteractionEnabled = enabled;
         cell.textLabel.enabled = enabled;

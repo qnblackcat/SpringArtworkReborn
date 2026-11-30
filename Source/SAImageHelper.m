@@ -1,4 +1,5 @@
 #import "SAImageHelper.h"
+#import "SALog.h"
 
 @interface SAColorInfo (Private)
 + (id)infoWithBackgroundColor:(UIColor *)backgroundColor

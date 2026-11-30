@@ -3,9 +3,16 @@
 #import "SASettingsListController.h"
 #import "SAColorListItemsController.h"
 #import "SAAppListController.h"
-#include <dlfcn.h>
+#import "SAStaticColorCell.h"
+#import "../Source/Common.h"
+#import <Alderis/Alderis.h>
 
-@interface SAArtworkListController : SASettingsListController
+@interface PSSpecifier (SpringArtworkRebornMissing)
+- (void)setValues:(NSArray *)values titles:(NSArray *)titles;
+@end
+#import <notify.h>
+
+@interface SAArtworkListController : SASettingsListController <HBColorPickerDelegate>
 @end
 
 @implementation SAArtworkListController
@@ -29,6 +36,31 @@
 
     [self insertBlurredColoringModes];
     [self insertAppListSpecifier];
+}
+
+- (void)presentStaticColorPicker {
+    NSDictionary *preferences = [NSDictionary dictionaryWithContentsOfFile:kPrefPath];
+    UIColor *color = SAColorFromString(preferences[kStaticColor]) ?: UIColor.blackColor;
+
+    HBColorPickerConfiguration *configuration = [[HBColorPickerConfiguration alloc] initWithColor:color];
+    configuration.supportsAlpha = YES;
+
+    HBColorPickerViewController *picker = [[HBColorPickerViewController alloc] init];
+    picker.configuration = configuration;
+    picker.delegate = self;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)colorPicker:(HBColorPickerViewController *)colorPicker didAcceptColor:(UIColor *)color {
+    NSMutableDictionary *preferences = [NSMutableDictionary dictionaryWithContentsOfFile:kPrefPath] ?: [NSMutableDictionary new];
+    preferences[kStaticColor] = SAStringFromColor(color);
+    [preferences writeToFile:kPrefPath atomically:YES];
+    notify_post(kSettingsChanged);
+
+    NSIndexPath *indexPath = [self indexPathForSpecifier:[self specifierForID:kStaticColor]];
+    SAStaticColorCell *cell = (SAStaticColorCell *)[self.table cellForRowAtIndexPath:indexPath];
+    if ([cell isKindOfClass:SAStaticColorCell.class])
+        [cell refreshSwatch];
 }
 
 - (void)checkStaticColorEnableStateWithKey:(NSString *)key {
@@ -88,20 +120,13 @@
 }
 
 - (void)insertAppListSpecifier {
-    void *dylibLink = dlopen("/usr/lib/libapplist.dylib", RTLD_NOW);
-    PSSpecifier *applistSpecifier = [PSSpecifier preferenceSpecifierNamed:@"Disabled apps"
+    PSSpecifier *applistSpecifier = [PSSpecifier preferenceSpecifierNamed:@"Enable apps"
                                                                    target:self
                                                                       set:@selector(setPreferenceValue:specifier:)
                                                                       get:@selector(readPreferenceValue:)
                                                                    detail:SAAppListController.class
                                                                      cell:PSLinkCell
                                                                      edit:nil];
-    if (dylibLink == NULL) {
-        [applistSpecifier setProperty:@NO forKey:kEnabled];
-        PSSpecifier *groupSpecifier = [self specifierForID:@"disabledGroup"];
-        [groupSpecifier setProperty:@"Install AppList to disable apps." forKey:kFooterText];
-    }
-
     [self insertSpecifier:applistSpecifier afterSpecifierID:kArtworkEnabled animated:NO];
 }
 

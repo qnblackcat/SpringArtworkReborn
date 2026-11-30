@@ -4,16 +4,26 @@
 #import "Common.h"
 #import "SABlurEffect.h"
 
+/* Keep the (muted) canvas player from interrupting the music that is playing.
+   iOS 16 exposes the player's audio session as -playerAVAudioSession, iOS 17 as -audioSession. */
 static void setNoInterruptionMusic(AVPlayer *player) {
-    AVAudioSessionMediaPlayerOnly *session = [player playerAVAudioSession];
+    AVAudioSessionMediaPlayerOnly *session = nil;
+    if ([player respondsToSelector:@selector(playerAVAudioSession)])
+        session = [player playerAVAudioSession];
+    else if ([player respondsToSelector:@selector(audioSession)])
+        session = [player audioSession];
+
     NSError *error = nil;
-    [session setCategory:AVAudioSessionCategoryAmbient error:&error];
+    BOOL ok = [session setCategory:AVAudioSessionCategoryAmbient error:&error];
+    log(@"canvas player audio session %@, ambient set %d, error %@", session, ok, error);
 }
 
 @implementation SAViewController {
     __weak SAManager *_manager;
     BOOL _inCharge;
     BOOL _noAutomaticRotation;
+    BOOL _rotating; // The artwork is supposed to be spinning (also while paused)
+    NSNumber *_pausedRotationAngle; // Angle when last paused, used if the animation got dropped meanwhile
 
     UIView *_targetView;
     UIImageView *_canvasContainerImageView;
@@ -62,6 +72,10 @@ static void setNoInterruptionMusic(AVPlayer *player) {
         AVPlayer *player = [[AVPlayer alloc] init];
         player.muted = YES;
         [player _setPreventsSleepDuringVideoPlayback:NO];
+        /* The video is muted, so it must not take part in the audio session at all,
+           otherwise starting it on the Home Screen interrupts Spotify. */
+        if ([player respondsToSelector:@selector(_setParticipatesInAudioSession:)])
+            [player _setParticipatesInAudioSession:NO];
         setNoInterruptionMusic(player);
 
         CGSize mainBounds = [UIScreen mainScreen].bounds.size;
@@ -141,10 +155,28 @@ static void setNoInterruptionMusic(AVPlayer *player) {
 }
 
 - (void)setTargetView:(UIView *)targetView {
+    /* Core Animation drops the animations of a layer that is detached from the view hierarchy, which
+       is what happens when the view is moved to another target view. Remember the current angle so the
+       rotation can be added again and continue from where it was instead of restarting. */
+    NSNumber *rotationAngle = nil;
+    if (_rotating) {
+        rotationAngle = _inCharge ? [self artworkAnimationTime] : nil;
+        if (!rotationAngle)
+            rotationAngle = [_manager artworkAnimationTime];
+    }
+
     _targetView = targetView;
     if (!targetView)
         return [self.view removeFromSuperview];
     [targetView addSubview:self.view];
+
+    if (_rotating) {
+        /* If it was paused, the time offset belongs to the dropped animation. */
+        if (_artworkImageView.layer.speed == 0.0)
+            _artworkImageView.layer.timeOffset = 0.0;
+        _artworkAnimationStartTime = rotationAngle;
+        [self addArtworkRotation];
+    }
 
     self.view.translatesAutoresizingMaskIntoConstraints = NO;
     [NSLayoutConstraint activateConstraints:@[
@@ -175,8 +207,22 @@ static void setNoInterruptionMusic(AVPlayer *player) {
         AVPlayer *player = _canvasLayer.player;
         playState ? [player play] : [player pause];
     } else if ([_manager hasAnimatingArtwork]) {
-        playState ? [self _resumeArtworkAnimation] :
-                    [self _pauseArtworkAnimation];
+        BOOL hasRotation = [_artworkImageView.layer animationForKey:@"transform.rotation"] != nil;
+
+        if (!playState) {
+            if (hasRotation)
+                _pausedRotationAngle = [self artworkAnimationTime];
+            [self _pauseArtworkAnimation];
+        } else if (_rotating && !hasRotation) {
+            /* Core Animation drops the animations of a layer that was detached from the window (e.g. while the
+               stock Now Playing artwork covers the lockscreen). Resuming the layer would leave it frozen, so
+               add the rotation again from where it was paused. */
+            _artworkAnimationStartTime = _pausedRotationAngle;
+            _pausedRotationAngle = nil;
+            [self addRunningArtworkRotation];
+        } else {
+            [self _resumeArtworkAnimation];
+        }
     }
 }
 
@@ -272,12 +318,44 @@ static void setNoInterruptionMusic(AVPlayer *player) {
         rotation.toValue = @(2 * M_PI);
     }
 
-    rotation.duration = 15.0;
+    rotation.duration = 15.0 * 100.0 / MAX([_manager artworkRotationSpeed], 1);
     rotation.repeatCount = INFINITY;
+    _rotating = YES;
     [_artworkImageView.layer addAnimation:rotation forKey:@"transform.rotation"];
 }
 
+/* Used by the lockscreen transitions. The view controller that is used for a transition may have been
+   paused earlier (e.g. when the device locked), in which case a newly added animation would stay frozen at its
+   start angle. Make sure the layer runs before adding the rotation. */
+- (void)addRunningArtworkRotation {
+    CALayer *layer = _artworkImageView.layer;
+    layer.speed = 1.0;
+    layer.timeOffset = 0.0;
+    layer.beginTime = 0.0;
+    [self addArtworkRotation];
+}
+
+/* Stops the rotation after a transition without removing the CD mask, as the view controller will be used again. */
+- (void)stopArtworkRotation {
+    _rotating = NO;
+    [_artworkImageView.layer removeAllAnimations];
+    _artworkImageView.layer.transform = CATransform3DIdentity;
+}
+
+/* Applies a new rotation speed to a running rotation, continuing from the current angle.
+   A paused rotation picks the new speed up the next time the animation is added. */
+- (void)updateArtworkRotationSpeed {
+    if (!_rotating || _artworkImageView.layer.speed == 0.0)
+        return;
+
+    NSNumber *angle = [self artworkAnimationTime];
+    if (angle)
+        _artworkAnimationStartTime = angle;
+    [self addArtworkRotation];
+}
+
 - (void)removeArtworkRotation {
+    _rotating = NO;
     [_artworkImageView.layer removeAllAnimations];
     _artworkImageView.layer.transform = CATransform3DIdentity;
     [self _destroySpinArtwork];
@@ -837,6 +915,15 @@ static void setNoInterruptionMusic(AVPlayer *player) {
     AVPlayer *player = _canvasLayer.player;
     [self _player:player replaceItemWithItem:newItem];
     [self _player:player seekAndPlay:autoPlay];
+
+    log(@"replaceItemWithAsset %@ autoPlay=%d", asset, autoPlay);
+    if (SADebugOn)
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        AVPlayerItem *item = player.currentItem;
+        log(@"  player rate=%.2f timeControl=%ld itemStatus=%ld itemError=%@ playerError=%@ time=%.2f layerReady=%d",
+            player.rate, (long)player.timeControlStatus, (long)item.status, item.error, player.error,
+            CMTimeGetSeconds(player.currentTime), _canvasLayer.readyForDisplay);
+    });
 }
 
 - (void)_player:(AVPlayer *)player seekAndPlay:(BOOL)autoPlay {

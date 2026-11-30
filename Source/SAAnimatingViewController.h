@@ -22,6 +22,8 @@
                    yOffsetPercentage:(int)yOffsetPercentage;
 - (void)addArtworkRotation;
 - (void)removeArtworkRotation;
+- (void)addRunningArtworkRotation;
+- (void)stopArtworkRotation;
 - (void)performWithoutAnimation:(void (^)(void))block;
 - (void)updateRelevantStartTime;
 - (void)updateCanvasStartTime;

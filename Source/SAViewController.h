@@ -14,6 +14,7 @@
                  manager:(id<SAViewControllerManager>)manager
      noAutomaticRotation:(BOOL)noAutomaticRotation;
 - (void)setTargetView:(UIView *)targetView;
+- (void)updateArtworkRotationSpeed;
 @end
 
 
@@ -22,6 +23,8 @@
 @end
 
 @interface AVPlayer (Private)
-- (AVAudioSessionMediaPlayerOnly *)playerAVAudioSession;
+- (AVAudioSessionMediaPlayerOnly *)playerAVAudioSession; // iOS 16
+- (AVAudioSessionMediaPlayerOnly *)audioSession; // iOS 17
 - (void)_setPreventsSleepDuringVideoPlayback:(BOOL)preventSleep;
+- (void)_setParticipatesInAudioSession:(BOOL)participates;
 @end

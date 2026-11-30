@@ -1,0 +1,14 @@
+#!/bin/sh
+case "$1" in
+	remove|purge)
+		killall -9 SpringBoard Spotify 2>/dev/null
+		# Debug logs (see SALogDirectories in SALog.m) are real system paths: rootless sees them directly,
+		# roothide only through /rootfs. Spotify keeps its own copy and the Canvas info inside its container.
+		for root in "" /rootfs; do
+			rm -rf "$root/var/mobile/Library/Caches/SpringArtworkReborn" 2>/dev/null
+			rm -rf "$root"/var/mobile/Containers/Data/Application/*/tmp/SpringArtworkReborn \
+				"$root"/var/mobile/Containers/Data/Application/*/tmp/springartworkreborn-canvas.plist 2>/dev/null
+		done
+		;;
+esac
+exit 0

@@ -1,4 +1,4 @@
-#import "../SettingsKeys.h"
+#import "../Source/SettingsKeys.h"
 #import "SAColorListItemsController.h"
 
 @implementation SAColorListItemsController

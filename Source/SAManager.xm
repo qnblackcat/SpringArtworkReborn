@@ -1,6 +1,4 @@
 #import "SAManager.h"
-#import <AppSupport/CPDistributedMessagingCenter.h>
-#import <rocketbootstrap/rocketbootstrap.h>
 #import "Common.h"
 #import <notify.h>
 #import "SpringBoard.h"
@@ -11,7 +9,6 @@
 #import "PlaceholderImages.h"
 #import <AVFoundation/AVAsset.h>
 #import <AVFoundation/AVAssetImageGenerator.h>
-#import <libcolorpicker.h>
 #import "ColorFlow.h"
 #import "WeatherLock.h"
 #import <HBLog.h>
@@ -25,27 +22,29 @@
 + (NSValue *)valueWithCMTime:(CMTime)time;
 @end
 
-@interface CPDistributedMessagingCenter (Missing)
-- (void)unregisterForMessageName:(NSString *)name;
+@interface LSApplicationProxy : NSObject
++ (instancetype)applicationProxyForIdentifier:(NSString *)identifier;
+@property (nonatomic, readonly) NSURL *dataContainerURL;
 @end
 
-extern UIViewController<CoverSheetViewController> *getCoverSheetViewController();
 extern SBWallpaperController *getWallpaperController();
-extern SBIconController *getIconController();
 extern SBCoverSheetPrimarySlidingViewController *getSlidingViewController();
 extern SAManager *manager;
 
 
 @implementation SAManager {
-    CPDistributedMessagingCenter *_rbs_center;
+    int _canvasNotifyToken;
+    BOOL _canvasNotifyRegistered;
     int _notifyTokenForDidChangeDisplayStatus;
     int _notifyTokenForSettingsChanged;
 
     BOOL _registeredAutoPlayPauseEvents;
     BOOL _subscribedToArtwork;
-    NSSet *_disabledApps;
+    NSSet *_enabledApps;
 
     BOOL _manuallyPaused;
+    long long _posterVariant;
+    BOOL _hasPosterVariant;
     BOOL _playing;
     UIImpactFeedbackGenerator *_hapticGenerator;
 
@@ -101,10 +100,27 @@ extern SAManager *manager;
     OverrideTextColorMode _overrideTextColorMode;
 
     BOOL _animateArtwork;
+    int _artworkRotationSpeed;
     NSNumber *_blurRadius;
     int _artworkCornerRadiusPercentage;
     BOOL _canvasEnabled;
     BOOL _pauseContentWithMedia;
+
+    /* Hide the content once the media has been paused for a while, show it again on play. */
+    BOOL _hideArtworkWhenPaused;
+    int _hideArtworkPauseDelay;
+    NSTimer *_hideWhenPausedTimer;
+    int _scheduledHideDelay;
+    NSDate *_pausedSince; // Wall clock: timers don't count while the device sleeps
+    BOOL _hiddenByPause;
+    BOOL _showingAfterPause;
+    BOOL _showingContent;   // Content is currently drawn
+    BOOL _staleContent;     // Drawn content belongs to an app that is no longer the now playing one
+    NSString *_hiddenTrackIdentifier;
+
+    /* Decided once at launch: the hooks installed then can't change afterwards. */
+    BOOL _didDecideLockscreen;
+    BOOL _lockscreenSkipped;
 }
 
 #pragma mark Public
@@ -130,8 +146,8 @@ extern SAManager *manager;
     if (_artworkEnabled)
         [self _subscribeToArtworkChanges];
 
-    if (_pauseContentWithMedia)
-        [self _subscribeToMediaPlayPause];
+    /* Needed by both pausing content with the media and hiding it after a pause. */
+    [self _subscribeToMediaPlayPause];
 
     _viewControllers = [NSMutableArray new];
 
@@ -203,8 +219,13 @@ extern SAManager *manager;
     return _mode == Artwork && _animateArtwork && !_onlyBackground && _artworkImage;
 }
 
+- (BOOL)isManuallyPaused {
+    return _manuallyPaused;
+}
+
 - (BOOL)isDirty {
     return !_screenTurnedOn ||
+           _nowPlayingArtworkExpanded ||
            (_insideApp && !_lockscreenPulledDownInApp);
 }
 
@@ -237,10 +258,23 @@ extern SAManager *manager;
 }
 
 - (void)updateInControlViewControllerVisibility {
-    if (_enabledMode == HomescreenMode)
-        _inChargeController.view.hidden = NO;
-    else if (_enabledMode == LockscreenMode)
+    if (_enabledMode == HomescreenMode) {
+        /* With a shared (poster) wallpaper the lockscreen and the homescreen are drawn by the same view,
+           so the artwork has to be hidden whenever the lockscreen variant is the active one. */
+        BOOL hide = _isSharedWallpaper && _hasPosterVariant && _posterVariant != 1;
+        log(@"homescreen only: poster variant %lld (known: %d) -> artwork hidden %d", _posterVariant, _hasPosterVariant, hide);
+        _inChargeController.view.hidden = hide;
+    } else if (_enabledMode == LockscreenMode) {
         _inChargeController.view.hidden = YES;
+    }
+}
+
+- (void)posterActiveVariantChanged:(long long)variant {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        _posterVariant = variant;
+        _hasPosterVariant = YES;
+        [self updateInControlViewControllerVisibility];
+    });
 }
 
 - (void)hide {
@@ -297,6 +331,35 @@ extern SAManager *manager;
     }
 }
 
+- (void)setNowPlayingArtworkExpanded:(BOOL)expanded {
+    if (_nowPlayingArtworkExpanded == expanded)
+        return;
+
+    _nowPlayingArtworkExpanded = expanded;
+    log(@"now playing artwork %@ (playing=%d, playable=%d, canAutoPlayPause=%d)",
+        expanded ? @"expanded -> pause" : @"collapsed -> resume",
+        _playing, [self hasPlayableContent], [self _canAutoPlayPause]);
+
+    if (![self hasPlayableContent])
+        return;
+
+    if (expanded) {
+        [self _setPlayPauseState:NO];
+        return;
+    }
+
+    /* Same resume path as turning the screen back on. */
+    if (![self _canAutoPlayPause] || [self isDirty])
+        return;
+
+    if (_hasPendingArtworkChange)
+        [self _updateOnMainQueueWithContent:YES];
+    else if (_shouldAddRotation)
+        [self _addArtworkRotation];
+
+    [self _setPlayPauseState:YES];
+}
+
 - (CMTime)canvasCurrentTime {
     return [_inChargeController canvasCurrentTime];
 }
@@ -320,9 +383,8 @@ extern SAManager *manager;
 
 #pragma mark Private
 
-- (NSSet *)_getDisabledApps:(NSArray *)apps {
-    NSArray *disabledAppsList = apps ? : @[];
-    return [NSSet setWithArray:disabledAppsList];
+- (NSSet *)_getEnabledApps:(NSArray *)apps {
+    return [NSSet setWithArray:apps ? : SADefaultEnabledApps()];
 }
 
 /* Load data from preferences. */
@@ -339,8 +401,8 @@ extern SAManager *manager;
     current = preferences[kArtworkEnabled];
     _artworkEnabled = !current || [current boolValue];
 
-    current = preferences[kDisabledApps];
-    _disabledApps = [self _getDisabledApps:current];
+    current = preferences[kEnabledApps];
+    _enabledApps = [self _getEnabledApps:current];
 
     current = preferences[kArtworkBackgroundMode];
     if (current) {
@@ -371,6 +433,9 @@ extern SAManager *manager;
     current = preferences[kAnimateArtwork];
     _animateArtwork = current && [current boolValue];
 
+    current = preferences[kArtworkRotationSpeed];
+    _artworkRotationSpeed = current ? MAX([current intValue], 1) : 100;
+
     current = preferences[kArtworkCornerRadiusPercentage];
     _artworkCornerRadiusPercentage = current ? [current intValue] : 10;
 
@@ -393,22 +458,42 @@ extern SAManager *manager;
 
     current = preferences[kPauseContentWithMedia];
     _pauseContentWithMedia = !current || [current boolValue];
+
+    current = preferences[kHideArtworkWhenPaused];
+    _hideArtworkWhenPaused = !current || [current boolValue];
+
+    current = preferences[kHideArtworkPauseDelay];
+    int delay = current ? [current intValue] : kHideArtworkPauseDelayDefault;
+    _hideArtworkPauseDelay = MAX(kHideArtworkPauseDelayMin, MIN(kHideArtworkPauseDelayMax, delay));
+
+    /* Since iOS 16 the stock Now Playing widget already zooms the artwork on the lockscreen, so the
+       lockscreen is only worth taking over for what the stock one can't do: animated artwork and
+       video artwork. Without either, behave as if only the homescreen had been chosen.
+       Like the mode itself, this is decided once at launch (a change needs a respring). */
+    if (!_didDecideLockscreen) {
+        _didDecideLockscreen = YES;
+        _lockscreenSkipped = _enabledMode == BothMode && !_animateArtwork && !_canvasEnabled;
+        log(@"lockscreen skipped: %d (mode %d, animate %d, canvas %d)",
+            _lockscreenSkipped, _enabledMode, _animateArtwork, _canvasEnabled);
+    }
+    if (_lockscreenSkipped && _enabledMode == BothMode)
+        _enabledMode = HomescreenMode;
 }
 
 - (void)_updateStaticColor:(NSDictionary *)preferences {
     NSString *current = preferences[kStaticColor];
-    _staticColor = current ? LCPParseColorString(current, nil) : UIColor.blackColor;
+    _staticColor = SAColorFromString(current) ?: UIColor.blackColor;
 }
 
 /* Check if some changes are required because of a change in preferences. */
 - (void)_updateConfigurationWithDictionary:(NSDictionary *)preferences {
-    NSSet *newDisabledApps = [self _getDisabledApps:preferences[kDisabledApps]];
+    NSSet *newEnabledApps = [self _getEnabledApps:preferences[kEnabledApps]];
     if (_bundleID) {
-        if ([_disabledApps containsObject:_bundleID] &&
-            ![newDisabledApps containsObject:_bundleID]) {
+        if (![_enabledApps containsObject:_bundleID] &&
+            [newEnabledApps containsObject:_bundleID]) {
             [self _requestManualUpdateToSpotify:NO];
-        } else if (![_disabledApps containsObject:_bundleID] &&
-                   [newDisabledApps containsObject:_bundleID]) {
+        } else if ([_enabledApps containsObject:_bundleID] &&
+                   ![newEnabledApps containsObject:_bundleID]) {
             _artworkImage = nil;
             _canvasURL = nil;
             _canvasAsset = nil;
@@ -423,7 +508,7 @@ extern SAManager *manager;
             _tintFolderIcons = tintFolderIcons;
 
             dispatch_async(dispatch_get_main_queue(), ^{
-                SBIconController *iconController = getIconController();
+                SBIconController *iconController = [%c(SBIconController) sharedInstance];
                 [self _colorFolderIconsWithIconController:iconController
                                      rootFolderController:[iconController _rootFolderController]
                                                    revert:!tintFolderIcons];
@@ -458,6 +543,15 @@ extern SAManager *manager;
             _artworkCornerRadiusPercentage = artworkCornerRadiusPercentage;
             [self _updateArtworkCornerRadius];
         }
+    }
+
+    current = preferences[kArtworkRotationSpeed];
+    if (current && MAX([current intValue], 1) != _artworkRotationSpeed) {
+        _artworkRotationSpeed = MAX([current intValue], 1);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            for (SAViewController *vc in _viewControllers)
+                [vc updateArtworkRotationSpeed];
+        });
     }
 
     current = preferences[kAnimateArtwork];
@@ -520,13 +614,9 @@ extern SAManager *manager;
     if (current) {
         BOOL pauseContentWithMedia = [current boolValue];
         if (pauseContentWithMedia != _pauseContentWithMedia) {
-            if (pauseContentWithMedia) {
-                [self _subscribeToMediaPlayPause];
-                if (![self isDirty])
-                    [self _setPlayPauseState:[[%c(SBMediaController) sharedInstance] isPlaying]];
-            } else {
-                [self _unsubscribeToMediaPlayPause];
-            }
+            /* The play/pause notification stays subscribed, hiding after a pause needs it too. */
+            if (pauseContentWithMedia && ![self isDirty])
+                [self _setPlayPauseState:[[%c(SBMediaController) sharedInstance] isPlaying]];
         }
     }
 
@@ -602,6 +692,7 @@ extern SAManager *manager;
     }
 
     [self _fillPropertiesFromSettings:preferences];
+    [self _updateHideWhenPausedWithPlaying:[[%c(SBMediaController) sharedInstance] isPlaying]];
 
     if (updateArtworkFrames)
         [self _updateArtworkFrames];
@@ -660,12 +751,6 @@ extern SAManager *manager;
                                                object:nil];
 }
 
-- (void)_unsubscribeToMediaPlayPause {
-    [[NSNotificationCenter defaultCenter] removeObserver:self
-                                                    name:(__bridge NSString *)kMRMediaRemoteNowPlayingApplicationIsPlayingDidChangeNotification
-                                                  object:nil];
-}
-
 - (void)_subscribeToArtworkChanges {
     if (_subscribedToArtwork)
         return;
@@ -721,22 +806,46 @@ extern SAManager *manager;
 
 // Should only be called if _canvasEnabled is set
 - (void)_registerSpotifyNotifications {
-    if (!_rbs_center) {
-        _rbs_center = [CPDistributedMessagingCenter centerNamed:SA_IDENTIFIER];
-        rocketbootstrap_distributedmessagingcenter_apply(_rbs_center);
-        [_rbs_center runServerOnCurrentThread];
-        [_rbs_center registerForMessageName:kCanvasMessage
-                                     target:self
-                                   selector:@selector(_handleIncomingMessage:withUserInfo:)];
+    if (!_canvasNotifyRegistered) {
+        _canvasNotifyRegistered = YES;
+        notify_register_dispatch(kCanvasChangedNotification,
+            &_canvasNotifyToken,
+            dispatch_get_main_queue(),
+            ^(int _) {
+                [self _readCanvasInfoFromSpotify];
+            });
+        log(@"registered for canvas notifications");
+
+        /* Spotify only reports a Canvas when it starts loading it, so after a respring
+           (or when enabling the tweak) pick up the last one it wrote. */
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self _readCanvasInfoFromSpotify];
+        });
     }
 
     [self _registerAutoPlayPauseEvents];
 }
 
 - (void)_unregisterSpotifyNotifications {
-    [_rbs_center unregisterForMessageName:kCanvasMessage];
-    [_rbs_center stopServer];
-    _rbs_center = nil;
+    if (_canvasNotifyRegistered) {
+        notify_cancel(_canvasNotifyToken);
+        _canvasNotifyRegistered = NO;
+    }
+}
+
+/* Spotify is sandboxed and cannot talk to SpringBoard directly. It writes the info to a file in its
+   own container and posts a notification, SpringBoard is allowed to read the container. */
+- (void)_readCanvasInfoFromSpotify {
+    NSString *bundleID = _bundleID;
+    if (!isSpotify(bundleID))
+        return;
+
+    NSURL *container = [[%c(LSApplicationProxy) applicationProxyForIdentifier:bundleID] dataContainerURL];
+    NSString *path = [[container.path stringByAppendingPathComponent:@"tmp"] stringByAppendingPathComponent:kCanvasInfoFileName];
+    NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:path];
+    log(@"canvas notification, bundle %@, file %@ -> %@", bundleID, path, info);
+    if (info)
+        [self _handleIncomingMessage:kCanvasMessage withUserInfo:info];
 }
 
 - (BOOL)_registerScreenEvent {
@@ -748,15 +857,30 @@ extern SAManager *manager;
             notify_get_state(_notifyTokenForDidChangeDisplayStatus, &state);
             _screenTurnedOn = BOOL(state);
 
-            /* If going to the lockscreen when only homescreen is enabled,
-               we need to hide the view if using a shared wallpaper. */
-            if (_enabledMode == HomescreenMode && !_screenTurnedOn && _isSharedWallpaper) {
+            if (_screenTurnedOn) {
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    _inChargeController.view.hidden = YES;
+                    [self _resyncHideWhenPaused];
                 });
             }
 
-            BOOL contentVisible = _screenTurnedOn && !_insideApp;
+            /* If going to the lockscreen when only homescreen is enabled,
+               we need to hide the view if using a shared wallpaper. */
+            if (_enabledMode == HomescreenMode && _isSharedWallpaper) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (_screenTurnedOn)
+                        [self updateInControlViewControllerVisibility];
+                    else
+                        _inChargeController.view.hidden = YES;
+                });
+            }
+
+            /* The app that was in front when the device got locked is still considered to be
+               in the foreground, but the wallpaper is what the user sees on the lockscreen. */
+            BOOL locked = [self _isDeviceLocked];
+            BOOL insideApp = _insideApp && !locked;
+            BOOL contentVisible = _screenTurnedOn && !insideApp;
+            log(@"display status %llu: screenOn=%d insideApp=%d locked=%d canAutoPlayPause=%d hasContent=%d",
+                state, _screenTurnedOn, _insideApp, locked, [self _canAutoPlayPause], [self hasContent]);
 
             if (![self _canAutoPlayPause]) {
                 // Check pending animation removal
@@ -774,7 +898,7 @@ extern SAManager *manager;
                     [self _addArtworkRotation];
             }
 
-            if (!_insideApp && [self hasContent])
+            if (!insideApp && [self hasContent])
                 [self _setPlayPauseState:_screenTurnedOn];
         });
 
@@ -786,6 +910,7 @@ extern SAManager *manager;
 }
 
 - (void)_setPlayPauseState:(BOOL)newState {
+    log(@"setPlayPauseState %d (was %d), canAutoPlayPause=%d mediaPlaying=%d mediaWidgetActive=%d", newState, _playing, [self _canAutoPlayPause], _mediaPlaying, _mediaWidgetActive);
     if (_playing == newState)
         return;
 
@@ -830,10 +955,17 @@ extern SAManager *manager;
     UIView *backgroundView;
     SBIconController *iconController = [%c(SBIconController) sharedInstance];
 
+    /* The floating dock controller is only reachable through APIs that exist on older iOS versions
+       (SBIconController.floatingDockController is iOS 13 only), so fall back to the normal dock. */
+    SBFloatingDockController *floatingDockController = nil;
     if ([%c(SBFloatingDockController) isFloatingDockSupported]) {
-        SBFloatingDockController *floatingDockController = [%c(SBFloatingDockController) respondsToSelector:@selector(sharedInstance)] ?
-                                                               [%c(SBFloatingDockController) sharedInstance] :
-                                                               iconController.floatingDockController;
+        if ([%c(SBFloatingDockController) respondsToSelector:@selector(sharedInstance)])
+            floatingDockController = [%c(SBFloatingDockController) sharedInstance];
+        else if ([iconController respondsToSelector:@selector(floatingDockController)])
+            floatingDockController = iconController.floatingDockController;
+    }
+
+    if (floatingDockController) {
         SBFloatingDockRootViewController *rootDockViewController = (SBFloatingDockRootViewController *)floatingDockController.viewController;
         SBFloatingDockView *floatingDockView = rootDockViewController.floatingDockViewController.dockView;
         backgroundView = floatingDockView.mainPlatterView.backgroundView;
@@ -876,7 +1008,23 @@ extern SAManager *manager;
 }
 
 - (void)_updateWithContent:(BOOL)content {
+    /* While hidden because of the pause, refreshes of the very same track (metadata, wallpaper, app changes)
+       must not bring the content back. A new track or playing again does. */
+    if (content && _hiddenByPause && _hideArtworkWhenPaused && !_showingAfterPause &&
+        (_staleContent || ![[%c(SBMediaController) sharedInstance] isPlaying]) &&
+        (_trackIdentifier == _hiddenTrackIdentifier || [_trackIdentifier isEqualToString:_hiddenTrackIdentifier])) {
+        log(@"hide when paused: ignoring refresh of the hidden track");
+        return;
+    }
+
     _hasPendingArtworkChange = NO;
+    _showingContent = content;
+    if (content) {
+        /* Brought back with new content: count the pause from scratch. */
+        if (_hiddenByPause)
+            _pausedSince = nil;
+        _hiddenByPause = NO;
+    }
 
     id object = nil;
     if (content) {
@@ -904,6 +1052,10 @@ extern SAManager *manager;
 
     for (SAViewController *vc in _viewControllers)
         [vc artworkUpdated:object];
+
+    /* New content while the media is paused: the countdown to hide it starts over. */
+    if (content)
+        [self _updateHideWhenPausedWithPlaying:[[%c(SBMediaController) sharedInstance] isPlaying]];
 }
 
 - (void)_updateOnMainQueueWithContent:(BOOL)content {
@@ -930,6 +1082,10 @@ extern SAManager *manager;
     if (!_playing && _manuallyPaused)
         return NO;
 
+    /* The stock artwork is covering us, nothing to play. */
+    if (_nowPlayingArtworkExpanded)
+        return NO;
+
     if (_pauseContentWithMedia && !_mediaPlaying)
         return NO;
 
@@ -945,13 +1101,29 @@ extern SAManager *manager;
 }
 
 
+/* The process state notifications are posted for every app, not only for the one the user is looking at,
+   so ask what is actually on screen. Being on the lockscreen or the cover sheet counts as not being in an app. */
+- (BOOL)_isActuallyInsideApp {
+    SBCoverSheetPresentationManager *coverSheet = [%c(SBCoverSheetPresentationManager) sharedInstance];
+    if ([coverSheet isPresented] || [coverSheet isVisible] || [self _isDeviceLocked])
+        return NO;
+
+    SpringBoard *springBoard = (SpringBoard *)[%c(SpringBoard) sharedApplication];
+    return [springBoard _accessibilityFrontMostApplication] != nil;
+}
+
+- (void)recomputeInsideApp {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self _currentAppChanged:nil];
+    });
+}
+
 - (void)_currentAppChanged:(SBApplication *)app {
     if ([app.bundleIdentifier isEqualToString:@"com.apple.MusicUIService"])
         return;
 
-    id<ProcessStateInfo> processState = [app respondsToSelector:@selector(internalProcessState)] ?
-                                        app.internalProcessState : app.processState;
-    BOOL insideApp = processState.foreground && processState.visibility != ForegroundObscured;
+    BOOL insideApp = [self _isActuallyInsideApp];
+    log(@"currentAppChanged %@ -> insideApp %d (was %d)", app.bundleIdentifier, insideApp, _insideApp);
 
     /* Don't update if nothing changed */
     if (_insideApp == insideApp)
@@ -994,8 +1166,8 @@ extern SAManager *manager;
 }
 
 - (BOOL)_isDeviceLocked {
-    SpringBoard *springBoard = (SpringBoard *)[%c(SpringBoard) sharedApplication];
-    return [[springBoard pluginUserAgent] deviceIsLocked];
+    /* Never create the manager from here: this can run while SpringBoard is still creating it. */
+    return [%c(SBLockScreenManager) sharedInstanceIfExists].isUILocked;
 }
 
 - (void)_requestManualUpdateToSpotify:(BOOL)isSpotify {
@@ -1011,12 +1183,14 @@ extern SAManager *manager;
 - (void)_nowPlayingAppChanged:(NSNotification *)notification {
     SBMediaController *mediaController = notification.object;
     _bundleID = mediaController.nowPlayingApplication.bundleIdentifier;
+    log(@"nowPlayingAppChanged: %@ (enabled: %d)", _bundleID, _enabled);
 
     if (_enabled)
         [self _configureWithBundleID:_bundleID];
 }
 
 - (void)_configureWithBundleID:(NSString *)bundleID {
+    log(@"configureWithBundleID: %@ artworkEnabled: %d enabledApps: %@", bundleID, _artworkEnabled, _enabledApps);
     if (!bundleID) {
         [self _reset];
         [self _updateOnMainQueueWithContent:NO];
@@ -1025,6 +1199,7 @@ extern SAManager *manager;
         [self _unregisterSpotifyNotifications];
     } else {
         _artworkImage = nil;
+        _staleContent = NO;
 
         BOOL shouldUseCanvasSupport = isSpotify(bundleID) && _canvasEnabled;
         if (shouldUseCanvasSupport) {
@@ -1037,8 +1212,15 @@ extern SAManager *manager;
 
         if (shouldUseCanvasSupport) {
             [self _unsubscribeToArtworkChangesAndClean];
-        } else if ([_disabledApps containsObject:bundleID] || !_artworkEnabled) {
+        } else if (![_enabledApps containsObject:bundleID] || !_artworkEnabled) {
             [self _unsubscribeToArtworkChangesAndClean];
+
+            /* The previous app's content stays on screen though nothing of it is playing anymore. It is
+               treated like a pause, whatever the new app does. */
+            if (_showingContent && _hideArtworkWhenPaused) {
+                _staleContent = YES;
+                [self _updateHideWhenPausedWithPlaying:NO];
+            }
             return;
         } else {
             [self _subscribeToArtworkChanges];
@@ -1061,6 +1243,13 @@ extern SAManager *manager;
 
 - (void)_reset {
     [self _setPlayPauseState:NO];
+
+    [_hideWhenPausedTimer invalidate];
+    _hideWhenPausedTimer = nil;
+    _hiddenByPause = NO;
+    _hiddenTrackIdentifier = nil;
+    _pausedSince = nil;
+    _staleContent = NO;
 
     [self _setModeToNone];
     _previousMode = None;
@@ -1095,8 +1284,20 @@ extern SAManager *manager;
         NSDictionary *dict = (__bridge NSDictionary *)information;
 
         NSData *imageData = dict[(__bridge NSString *)kMRMediaRemoteNowPlayingInfoArtworkData];
-        if (!imageData)
+        log(@"fetchArtwork: %lu bytes, info keys: %@", (unsigned long)imageData.length, dict.allKeys);
+        if (!imageData) {
+            /* On iOS 16 the now playing info only contains the artwork identifier,
+               the image itself has to be requested through MediaPlayerCore. */
+            NSString *trackIdentifier = dict[kMRMediaRemoteNowPlayingInfoContentItemIdentifier];
+            NSString *artworkIdentifier = dict[kMRMediaRemoteNowPlayingInfoArtworkIdentifier];
+            if (trackIdentifier && artworkIdentifier) {
+                [self _fetchArtworkFromMediaPlayerCore:trackIdentifier
+                                     artworkIdentifier:artworkIdentifier
+                                            completion:completion];
+                return;
+            }
             return completion(nil, nil, nil);
+        }
 
         // log(@"We got the information: %@ – %@",
         //            dict[(__bridge NSString *)kMRMediaRemoteNowPlayingInfoTitle],
@@ -1106,6 +1307,28 @@ extern SAManager *manager;
                    dict[kMRMediaRemoteNowPlayingInfoContentItemIdentifier],
                    dict[kMRMediaRemoteNowPlayingInfoArtworkIdentifier]);
     });
+}
+
+- (void)_fetchArtworkFromMediaPlayerCore:(NSString *)trackIdentifier
+                      artworkIdentifier:(NSString *)artworkIdentifier
+                             completion:(void (^)(UIImage *, NSString *, NSString *))completion {
+    [[%c(MPCMediaRemoteController) controllerForPlayerPath:[%c(MPCPlayerPath) deviceActivePlayerPath]]
+        onCompletion:^(MPCMediaRemoteController *controller) {
+            float width = [UIScreen mainScreen].nativeBounds.size.width;
+            MPCFuture *request;
+            if ([controller respondsToSelector:@selector(contentItemArtworkForContentItemIdentifier:artworkIdentifier:size:)])
+                request = [controller contentItemArtworkForContentItemIdentifier:trackIdentifier
+                                                               artworkIdentifier:artworkIdentifier
+                                                                            size:CGSizeMake(width, width)];
+            else
+                request = [controller contentItemArtworkForIdentifier:trackIdentifier
+                                                                 size:CGSizeMake(width, width)];
+            [request onCompletion:^(UIImage *image) {
+                log(@"MPC artwork: %@", image);
+                completion(image, trackIdentifier, artworkIdentifier);
+            }];
+        }
+    ];
 }
 
 - (void)_startPlaceholderArtworkTimer {
@@ -1195,6 +1418,7 @@ extern SAManager *manager;
 }
 
 - (void)_nowPlayingChanged:(NSNotification *)notification {
+    log(@"nowPlayingChanged: %@", notification.userInfo.allKeys);
     // Reset these on track change
     _previousCanvasURL = nil;
     _previousCanvasAsset = nil;
@@ -1215,6 +1439,7 @@ extern SAManager *manager;
 
     NSString *trackIdentifier = info[@"identifier"];
     NSDictionary *metadata = info[@"metadata"];
+    log(@"contentItem identifier=%@ metadata keys=%@", trackIdentifier, metadata.allKeys);
 
     if (!trackIdentifier || !metadata)
         return;
@@ -1268,11 +1493,94 @@ extern SAManager *manager;
     timer = nil;
 }
 
+/* Hides the content once the media has been paused for _hideArtworkPauseDelay seconds and shows it
+   again as soon as it plays (or the option is turned off). The content is only hidden, not reset,
+   so nothing has to be fetched again. */
+- (void)_updateHideWhenPausedWithPlaying:(BOOL)playing {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self _updateHideWhenPausedWithPlaying:playing];
+        });
+        return;
+    }
+
+    if (_staleContent)
+        playing = NO;
+
+    if (playing || !_hideArtworkWhenPaused) {
+        [_hideWhenPausedTimer invalidate];
+        _hideWhenPausedTimer = nil;
+        _pausedSince = nil;
+
+        /* Nothing to show yet: the content for the new track will bring it back. */
+        if (_hiddenByPause && [self hasContent]) {
+            log(@"hide when paused: showing again (playing=%d, option=%d)", playing, _hideArtworkWhenPaused);
+            _showingAfterPause = YES;
+            [self _updateOnMainQueueWithContent:YES];
+            _showingAfterPause = NO;
+        }
+        return;
+    }
+
+    if (_hiddenByPause || (![self hasContent] && !_staleContent))
+        return;
+
+    if (!_pausedSince)
+        _pausedSince = [NSDate date];
+
+    /* Metadata updates keep arriving while paused. Don't let them push the countdown back. */
+    if (_hideWhenPausedTimer.isValid && _scheduledHideDelay == _hideArtworkPauseDelay)
+        return;
+
+    [_hideWhenPausedTimer invalidate];
+    _hideWhenPausedTimer = nil;
+    _scheduledHideDelay = _hideArtworkPauseDelay;
+
+    /* The timer stops while the device sleeps, so the time left comes from the wall clock. */
+    NSTimeInterval remaining = _hideArtworkPauseDelay + [_pausedSince timeIntervalSinceNow];
+    if (remaining <= 0) {
+        log(@"hide when paused: paused for %.0fs already", -[_pausedSince timeIntervalSinceNow]);
+        [self _hideWhenPausedTimerFired:nil];
+        return;
+    }
+
+    log(@"hide when paused: hiding in %.0fs", remaining);
+    _hideWhenPausedTimer = [NSTimer scheduledTimerWithTimeInterval:remaining
+                                                            target:self
+                                                          selector:@selector(_hideWhenPausedTimerFired:)
+                                                          userInfo:nil
+                                                           repeats:NO];
+}
+
+/* The screen turned on: a sleeping device doesn't run the timer, so check the time spent paused again. */
+- (void)_resyncHideWhenPaused {
+    [_hideWhenPausedTimer invalidate];
+    _hideWhenPausedTimer = nil;
+    [self _updateHideWhenPausedWithPlaying:[[%c(SBMediaController) sharedInstance] isPlaying]];
+}
+
+- (void)_hideWhenPausedTimerFired:(NSTimer *)timer {
+    _hideWhenPausedTimer = nil;
+
+    if (!_hideArtworkWhenPaused ||
+        (!_staleContent && [[%c(SBMediaController) sharedInstance] isPlaying]) ||
+        (!_staleContent && ![self hasContent]))
+        return;
+
+    log(@"hide when paused: hiding content now (track %@)", _trackIdentifier);
+    _hiddenTrackIdentifier = _trackIdentifier;
+    _hiddenByPause = YES;
+    [self _updateOnMainQueueWithContent:NO];
+}
+
 - (void)_playPauseChanged:(NSNotification *)notification {
     NSString *key = CFBridgingRelease(kMRMediaRemoteNowPlayingApplicationIsPlayingUserInfoKey);
     _mediaPlaying = [notification.userInfo[key] boolValue];
 
-    if (![self hasPlayableContent])
+    [self _updateHideWhenPausedWithPlaying:_mediaPlaying];
+
+    /* Only pausing the content with the media is optional. */
+    if (!_pauseContentWithMedia || ![self hasPlayableContent])
         return;
 
     if ([self isDirty])
@@ -1362,6 +1670,7 @@ extern SAManager *manager;
 }
 
 - (void)_updateArtworkWithImage:(UIImage *)image {
+    log(@"updateArtworkWithImage: %@", image);
     BOOL coldArtworkStart = _artworkImage = nil;
     _artworkImage = image;
 
@@ -1408,10 +1717,7 @@ extern SAManager *manager;
 
     switch (_blurColoringMode) {
         case BasedOnDarkMode:
-            if (@available(iOS 13, *)) {
-                return [UIScreen mainScreen].traitCollection.userInterfaceStyle != UIUserInterfaceStyleDark;
-                break;
-            }
+            return [UIScreen mainScreen].traitCollection.userInterfaceStyle != UIUserInterfaceStyleDark;
 
         case BasedOnArtwork:
             return _colorInfo.hasDarkTextColor;
@@ -1438,7 +1744,10 @@ extern SAManager *manager;
 }
 
 - (void)_enableLivePhotoGesture:(BOOL)enable {
-    [getCoverSheetViewController().irisWallpaperView irisGestureRecognizer].enabled = enable;
+    /* Live Photo wallpapers do not exist on iOS 16. */
+    UIViewController<CoverSheetViewController> *viewController = [%c(SBLockScreenManager) sharedInstanceIfExists].coverSheetViewController;
+    if ([viewController respondsToSelector:@selector(irisWallpaperView)])
+        [viewController.irisWallpaperView irisGestureRecognizer].enabled = enable;
 }
 
 - (void)_overrideLabels {
@@ -1473,11 +1782,11 @@ extern SAManager *manager;
 }
 
 - (_UILegibilitySettings *)_getOriginalLockscreenLegibilitySettings {
-    return [getCoverSheetViewController().legibilityProvider currentLegibilitySettings];
+    return [[%c(SBLockScreenManager) sharedInstanceIfExists].coverSheetViewController.legibilityProvider currentLegibilitySettings];
 }
 
 - (void)_setAppLabelsLegibilitySettingsAndRevert:(BOOL)revert {
-    SBIconController *iconController = getIconController();
+    SBIconController *iconController = [%c(SBIconController) sharedInstance];
     _UILegibilitySettings *legibilitySettings = revert ?
                                                 [self _getOriginalHomescreenLegibilitySettings] :
                                                 _legibilitySettings;
@@ -1616,10 +1925,12 @@ extern SAManager *manager;
 
 - (void)_setStatusBarHomescreenSettings:(_UILegibilitySettings *)homescreenSettings
                      lockscreenSettings:(_UILegibilitySettings *)lockscreenSettings {
-    SBAppStatusBarAssertionManager *assertionManager = [%c(SBAppStatusBarAssertionManager) sharedInstance];
+    SBWindowSceneStatusBarAssertionManager *assertionManager = sa_statusBarAssertionManager;
+    if (!assertionManager)
+        return;
 
-    void (^homescreenCompletion)(SBAppStatusBarSettingsAssertion *) = nil;
-    void (^lockscreenCompletion)(SBAppStatusBarSettingsAssertion *) = nil;
+    void (^homescreenCompletion)(SBWindowSceneStatusBarSettingsAssertion *) = nil;
+    void (^lockscreenCompletion)(SBWindowSceneStatusBarSettingsAssertion *) = nil;
 
     if (homescreenSettings)
          homescreenCompletion = [self _assertionCompletionWithSettings:homescreenSettings];
@@ -1643,8 +1954,8 @@ extern SAManager *manager;
     }
 }
 
-- (void (^)(SBAppStatusBarSettingsAssertion *))_assertionCompletionWithSettings:(_UILegibilitySettings *)settings {
-    return ^(SBAppStatusBarSettingsAssertion *assertion) {
+- (void (^)(SBWindowSceneStatusBarSettingsAssertion *))_assertionCompletionWithSettings:(_UILegibilitySettings *)settings {
+    return ^(SBWindowSceneStatusBarSettingsAssertion *assertion) {
         assertion.sa_legibilitySettings = settings;
         // This method is hooked in Tweak.xm and will change the color from there.
         [assertion modifySettingsWithBlock:nil];
@@ -1652,7 +1963,8 @@ extern SAManager *manager;
 }
 
 - (void)_updateLockscreenLabels {
-    [getCoverSheetViewController() _updateActiveAppearanceForReason:nil];
+    [[%c(SBLockScreenManager) sharedInstanceIfExists].coverSheetViewController.view setNeedsLayout];
+    [[%c(SBLockScreenManager) sharedInstanceIfExists].coverSheetViewController _updateActiveAppearanceForReason:nil];
 }
 
 - (UIBlurEffectStyle)_getBlurStyle {
@@ -1686,6 +1998,8 @@ extern SAManager *manager;
 }
 
 - (void)_handleIncomingMessage:(NSString *)name withUserInfo:(NSDictionary *)dict {
+    log(@"incoming message %@: %@", name, dict.allKeys);
+    log(@"  canvasURL=%@ bundle=%@", dict[kCanvasURL], dict[kBundleID]);
     NSString *urlString = dict[kCanvasURL];
     if (!urlString) {
         _canvasURL = nil;
@@ -1705,7 +2019,7 @@ extern SAManager *manager;
                 [self _setModeToNone];
             }
             [self _updateArtworkWithImage:image];
-        } else if (dict[kBundleID] && [_disabledApps containsObject:dict[kBundleID]]) {
+        } else if (dict[kBundleID] && ![_enabledApps containsObject:dict[kBundleID]]) {
             [self _sendCanvasUpdatedEvent];
         }
         return;

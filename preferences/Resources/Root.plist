@@ -33,14 +33,14 @@
             <key>label</key>
             <string>Enabled</string>
             <key>PostNotification</key>
-            <string>se.nosskirneh.springartwork/settingsChanged</string>
+            <string>com.qn.springartworkreborn/settingsChanged</string>
         </dict>
 
         <dict>
             <key>cell</key>
             <string>PSSegmentCell</string>
             <key>defaults</key>
-            <string>se.nosskirneh.springartwork</string>
+            <string>com.qn.springartworkreborn</string>
             <key>key</key>
             <string>enabledMode</string>
             <key>validTitles</key>
@@ -95,7 +95,7 @@
             <key>footerAlignment</key>
             <integer>0</integer>
             <key>footerText</key>
-            <string>Shake to pause artwork video or animation.</string>
+            <string>Shake to pause artwork video or animation</string>
         </dict>
 
         <dict>
@@ -110,7 +110,7 @@
             <key>label</key>
             <string>Shake to pause</string>
             <key>PostNotification</key>
-            <string>se.nosskirneh.springartwork/settingsChanged</string>
+            <string>com.qn.springartworkreborn/settingsChanged</string>
         </dict>
 
 
@@ -120,7 +120,7 @@
             <key>footerAlignment</key>
             <integer>0</integer>
             <key>footerText</key>
-            <string>Automatically play and pause content with media. Will not automatically resume content if manually paused using the shake gesture.</string>
+            <string>Automatically play and pause content with media. Will not automatically resume content if manually paused using the shake gesture</string>
         </dict>
 
         <dict>
@@ -135,7 +135,57 @@
             <key>label</key>
             <string>Pause content with media</string>
             <key>PostNotification</key>
-            <string>se.nosskirneh.springartwork/settingsChanged</string>
+            <string>com.qn.springartworkreborn/settingsChanged</string>
+        </dict>
+
+
+        <dict>
+            <key>cell</key>
+            <string>PSGroupCell</string>
+            <key>footerAlignment</key>
+            <integer>0</integer>
+            <key>footerText</key>
+            <string>Hide the artwork once the media has been paused for the chosen time. It shows again when playback resumes. Turn off to never hide it</string>
+        </dict>
+
+        <dict>
+            <key>cell</key>
+            <string>PSSwitchCell</string>
+            <key>cellClass</key>
+            <string>SASwitchTableCell</string>
+            <key>default</key>
+            <true/>
+            <key>key</key>
+            <string>hideArtworkWhenPaused</string>
+            <key>label</key>
+            <string>Hide artwork when paused</string>
+            <key>PostNotification</key>
+            <string>com.qn.springartworkreborn/settingsChanged</string>
+        </dict>
+
+        <dict>
+            <key>id</key>
+            <string>hideArtworkPauseDelay</string>
+            <key>cell</key>
+            <string>PSSliderCell</string>
+            <key>defaults</key>
+            <string>com.qn.springartworkreborn</string>
+            <key>key</key>
+            <string>hideArtworkPauseDelay</string>
+            <key>isSegmented</key>
+            <true/>
+            <key>segmentCount</key>
+            <integer>11</integer>
+            <key>showValue</key>
+            <true/>
+            <key>min</key>
+            <integer>5</integer>
+            <key>max</key>
+            <integer>60</integer>
+            <key>default</key>
+            <integer>30</integer>
+            <key>PostNotification</key>
+            <string>com.qn.springartworkreborn/settingsChanged</string>
         </dict>
 
 
@@ -158,7 +208,7 @@
             <key>label</key>
             <string>Tint folder icons</string>
             <key>PostNotification</key>
-            <string>se.nosskirneh.springartwork/settingsChanged</string>
+            <string>com.qn.springartworkreborn/settingsChanged</string>
         </dict>
 
         <dict>
@@ -192,6 +242,16 @@
             <key>cellClass</key>
             <string>SAColorButtonCell</string>
             <key>action</key>
+            <string>sourceCode</string>
+            <key>label</key>
+            <string>Source code (GitHub)</string>
+        </dict>
+        <dict>
+            <key>cell</key>
+            <string>PSButtonCell</string>
+            <key>cellClass</key>
+            <string>SAColorButtonCell</string>
+            <key>action</key>
             <string>myTweaks</string>
             <key>label</key>
             <string>Check out my other tweaks</string>
@@ -204,7 +264,17 @@
             <key>action</key>
             <string>followTwitter</string>
             <key>label</key>
-            <string>Follow me on Twitter</string>
+            <string>Follow me on Twitter (@nosskirneh)</string>
+        </dict>
+        <dict>
+            <key>cell</key>
+            <string>PSButtonCell</string>
+            <key>cellClass</key>
+            <string>SAColorButtonCell</string>
+            <key>action</key>
+            <string>followTwitterDat</string>
+            <key>label</key>
+            <string>Follow me on Twitter (Đạt)</string>
         </dict>
         <dict>
             <key>cell</key>
@@ -234,7 +304,66 @@
             <key>action</key>
             <string>sendEmail</string>
             <key>label</key>
-            <string>Email me</string>
+            <string>Email me (Andreas Henriksson)</string>
+        </dict>
+
+        <dict>
+            <key>cell</key>
+            <string>PSGroupCell</string>
+            <key>label</key>
+            <string>Troubleshooting</string>
+        </dict>
+        <dict>
+            <key>cell</key>
+            <string>PSSwitchCell</string>
+            <key>cellClass</key>
+            <string>SASwitchTableCell</string>
+            <key>default</key>
+            <false/>
+            <key>id</key>
+            <string>debug</string>
+            <key>key</key>
+            <string>debug</string>
+            <key>label</key>
+            <string>Debug</string>
+            <key>PostNotification</key>
+            <string>com.qn.springartworkreborn/settingsChanged</string>
+        </dict>
+        <dict>
+            <key>cell</key>
+            <string>PSButtonCell</string>
+            <key>cellClass</key>
+            <string>SAColorButtonCell</string>
+            <key>id</key>
+            <string>shareDebugLog</string>
+            <key>action</key>
+            <string>shareDebugLog</string>
+            <key>label</key>
+            <string>Share debug log</string>
+        </dict>
+        <dict>
+            <key>cell</key>
+            <string>PSButtonCell</string>
+            <key>cellClass</key>
+            <string>SAColorButtonCell</string>
+            <key>id</key>
+            <string>copyDebugLog</string>
+            <key>action</key>
+            <string>copyDebugLog</string>
+            <key>label</key>
+            <string>Copy debug log</string>
+        </dict>
+        <dict>
+            <key>cell</key>
+            <string>PSButtonCell</string>
+            <key>cellClass</key>
+            <string>SAColorButtonCell</string>
+            <key>id</key>
+            <string>clearDebugLog</string>
+            <key>action</key>
+            <string>clearDebugLog</string>
+            <key>label</key>
+            <string>Clear debug log</string>
         </dict>
 
         <dict>
@@ -243,11 +372,12 @@
             <key>footerAlignment</key>
             <integer>1</integer>
             <key>footerText</key>
-            <string>© 2019-2020 Andreas Henriksson</string>
+            <string>© 2019-2020 Andreas Henriksson
+© 2026 Qn (Đạt Nguyễn)</string>
         </dict>
     </array>
 
     <key>title</key>
-    <string>SpringArtwork</string>
+    <string>SpringArtworkReborn</string>
 </dict>
 </plist>

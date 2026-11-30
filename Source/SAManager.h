@@ -34,13 +34,18 @@ typedef enum UIImpactFeedbackStyle : NSInteger {
 @property (nonatomic, assign, readonly) EnabledMode enabledMode;
 @property (nonatomic, retain) SAViewController *inChargeController;
 @property (nonatomic, assign) BOOL isSharedWallpaper;
+- (void)posterActiveVariantChanged:(long long)variant;
 @property (nonatomic, retain, readonly) _UILegibilitySettings *legibilitySettings;
 @property (nonatomic, assign, readonly) BOOL insideApp;
 @property (nonatomic, assign) BOOL lockscreenPulledDownInApp;
+/* YES while the stock Now Playing artwork is zoomed over the lockscreen (iOS 16+).
+   Our content is covered then, so it is paused until the artwork shrinks again. */
+@property (nonatomic, assign) BOOL nowPlayingArtworkExpanded;
 
 /* Settings properties */
 @property (nonatomic, assign, readonly) BOOL onlyBackground;
 @property (nonatomic, assign, readonly) int artworkWidthPercentage;
+@property (nonatomic, assign, readonly) int artworkRotationSpeed; // Percent, 100 = one turn per 15 seconds
 @property (nonatomic, assign, readonly) int artworkYOffsetPercentage;
 @property (nonatomic, assign, readonly) BOOL shakeToPause;
 @property (nonatomic, assign, readonly) BOOL hideDockBackground;
@@ -60,6 +65,7 @@ typedef enum UIImpactFeedbackStyle : NSInteger {
 - (BOOL)hasContent;
 - (BOOL)hasPlayableContent;
 - (BOOL)isCanvasActive;
+- (void)recomputeInsideApp;
 - (BOOL)hasAnimatingArtwork;
 
 /* isDirty marks that there has been a change of canvasURL,
@@ -72,6 +78,7 @@ typedef enum UIImpactFeedbackStyle : NSInteger {
 - (void)mediaWidgetDidActivate:(BOOL)activate;
 - (CMTime)canvasCurrentTime;
 - (NSNumber *)artworkAnimationTime;
+- (BOOL)isManuallyPaused;
 
 - (int)artworkCornerRadiusPercentage;
 - (void)setShouldAddRotation;

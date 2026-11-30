@@ -1,5 +1,3 @@
-#import <AppSupport/CPDistributedMessagingCenter.h>
-#import <rocketbootstrap/rocketbootstrap.h>
 #import <UIKit/UIKit.h>
 
 #define ARTWORK_WIDTH [UIScreen mainScreen].nativeBounds.size.width

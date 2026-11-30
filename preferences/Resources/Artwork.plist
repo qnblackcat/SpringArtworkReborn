@@ -26,7 +26,7 @@
             <key>label</key>
             <string>Enabled</string>
             <key>PostNotification</key>
-            <string>se.nosskirneh.springartwork/settingsChanged</string>
+            <string>com.qn.springartworkreborn/settingsChanged</string>
         </dict>
 
         <!-- Disabled apps goes here -->
@@ -42,7 +42,7 @@
             <key>cell</key>
             <string>PSSegmentCell</string>
             <key>defaults</key>
-            <string>se.nosskirneh.springartwork</string>
+            <string>com.qn.springartworkreborn</string>
             <key>key</key>
             <string>artworkBackgroundMode</string>
             <key>validTitles</key>
@@ -60,29 +60,20 @@
             <key>default</key>
             <string>1</string>
             <key>PostNotification</key>
-            <string>se.nosskirneh.springartwork/settingsChanged</string>
+            <string>com.qn.springartworkreborn/settingsChanged</string>
         </dict>
 
         <dict>
             <key>id</key>
             <string>staticColor</string>
             <key>cell</key>
-            <string>PSLinkCell</string>
+            <string>PSButtonCell</string>
             <key>cellClass</key>
-            <string>PFSimpleLiteColorCell</string>
-            <key>libcolorpicker</key>
-            <dict>
-                <key>defaults</key>
-                <string>se.nosskirneh.springartwork</string>
-                <key>key</key>
-                <string>staticColor</string>
-                <key>fallback</key>
-                <string>#000000</string>
-                <key>alpha</key>
-                <true/>
-                <key>PostNotification</key>
-                <string>se.nosskirneh.springartwork/settingsChanged</string>
-            </dict>
+            <string>SAStaticColorCell</string>
+            <key>action</key>
+            <string>presentStaticColorPicker</string>
+            <key>key</key>
+            <string>staticColor</string>
             <key>label</key>
             <string>Static color</string>
         </dict>
@@ -99,7 +90,7 @@
             <key>label</key>
             <string>Only background</string>
             <key>PostNotification</key>
-            <string>se.nosskirneh.springartwork/settingsChanged</string>
+            <string>com.qn.springartworkreborn/settingsChanged</string>
         </dict>
 
         <!-- Colors -->
@@ -124,7 +115,7 @@
             <key>detail</key>
             <string>PSListItemsController</string>
             <key>defaults</key>
-            <string>se.nosskirneh.springartwork</string>
+            <string>com.qn.springartworkreborn</string>
             <key>key</key>
             <string>overrideTextColorMode</string>
             <key>label</key>
@@ -144,7 +135,7 @@
             <key>default</key>
             <string>0</string>
             <key>PostNotification</key>
-            <string>se.nosskirneh.springartwork/settingsChanged</string>
+            <string>com.qn.springartworkreborn/settingsChanged</string>
         </dict>
 
         <!-- Blur radius -->
@@ -160,7 +151,7 @@
             <key>cell</key>
             <string>PSSliderCell</string>
             <key>defaults</key>
-            <string>se.nosskirneh.springartwork</string>
+            <string>com.qn.springartworkreborn</string>
             <key>key</key>
             <string>blurRadius</string>
             <key>isSegmented</key>
@@ -176,7 +167,7 @@
             <key>default</key>
             <string>22</string>
             <key>PostNotification</key>
-            <string>se.nosskirneh.springartwork/settingsChanged</string>
+            <string>com.qn.springartworkreborn/settingsChanged</string>
         </dict>
 
 
@@ -205,7 +196,41 @@
             <key>label</key>
             <string>Animate artwork</string>
             <key>PostNotification</key>
-            <string>se.nosskirneh.springartwork/settingsChanged</string>
+            <string>com.qn.springartworkreborn/settingsChanged</string>
+        </dict>
+        <dict>
+            <key>cell</key>
+            <string>PSGroupCell</string>
+            <key>label</key>
+            <string>Rotation speed (%)</string>
+            <key>footerAlignment</key>
+            <integer>0</integer>
+            <key>footerText</key>
+            <string>100% is one turn every 15 seconds.</string>
+        </dict>
+        <dict>
+            <key>id</key>
+            <string>artworkRotationSpeed</string>
+            <key>cell</key>
+            <string>PSSliderCell</string>
+            <key>defaults</key>
+            <string>com.qn.springartworkreborn</string>
+            <key>key</key>
+            <string>artworkRotationSpeed</string>
+            <key>isSegmented</key>
+            <true/>
+            <key>segmentCount</key>
+            <integer>11</integer>
+            <key>showValue</key>
+            <true/>
+            <key>min</key>
+            <integer>25</integer>
+            <key>max</key>
+            <integer>300</integer>
+            <key>default</key>
+            <string>100</string>
+            <key>PostNotification</key>
+            <string>com.qn.springartworkreborn/settingsChanged</string>
         </dict>
 
 
@@ -222,7 +247,7 @@
             <key>cell</key>
             <string>PSSliderCell</string>
             <key>defaults</key>
-            <string>se.nosskirneh.springartwork</string>
+            <string>com.qn.springartworkreborn</string>
             <key>key</key>
             <string>artworkCornerRadiusPercentage</string>
             <key>isSegmented</key>
@@ -238,7 +263,7 @@
             <key>default</key>
             <string>10</string>
             <key>PostNotification</key>
-            <string>se.nosskirneh.springartwork/settingsChanged</string>
+            <string>com.qn.springartworkreborn/settingsChanged</string>
         </dict>
 
 
@@ -253,7 +278,7 @@
             <key>cell</key>
             <string>PSSliderCell</string>
             <key>defaults</key>
-            <string>se.nosskirneh.springartwork</string>
+            <string>com.qn.springartworkreborn</string>
             <key>key</key>
             <string>artworkWidthPercentage</string>
             <key>isSegmented</key>
@@ -269,7 +294,7 @@
             <key>default</key>
             <string>70</string>
             <key>PostNotification</key>
-            <string>se.nosskirneh.springartwork/settingsChanged</string>
+            <string>com.qn.springartworkreborn/settingsChanged</string>
         </dict>
 
         <!-- Artwork y-coordinate offset -->
@@ -287,7 +312,7 @@
             <key>cell</key>
             <string>PSSliderCell</string>
             <key>defaults</key>
-            <string>se.nosskirneh.springartwork</string>
+            <string>com.qn.springartworkreborn</string>
             <key>key</key>
             <string>artworkYOffsetPercentage</string>
             <key>isSegmented</key>
@@ -303,7 +328,7 @@
             <key>default</key>
             <string>0</string>
             <key>PostNotification</key>
-            <string>se.nosskirneh.springartwork/settingsChanged</string>
+            <string>com.qn.springartworkreborn/settingsChanged</string>
         </dict>
     </array>
     <key>title</key>

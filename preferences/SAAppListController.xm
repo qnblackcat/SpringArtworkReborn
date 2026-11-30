@@ -1,10 +1,26 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
-#import "../SettingsKeys.h"
+#import "../Source/SettingsKeys.h"
 #import "SAAppListController.h"
 #import <Preferences/PSSpecifier.h>
-#import <AppList/AppList.h>
 #import <notify.h>
+
+@interface LSApplicationProxy : NSObject
++ (instancetype)applicationProxyForIdentifier:(NSString *)identifier;
+@property (nonatomic, readonly) NSString *applicationIdentifier;
+@property (nonatomic, readonly) NSString *applicationType;
+@property (nonatomic, readonly) NSString *localizedName;
+@property (nonatomic, readonly) NSArray<NSString *> *appTags;
+@end
+
+@interface LSApplicationWorkspace : NSObject
++ (instancetype)defaultWorkspace;
+- (NSArray<LSApplicationProxy *> *)allInstalledApplications;
+@end
+
+@interface UIImage (Private)
++ (UIImage *)_applicationIconImageForBundleIdentifier:(NSString *)bundleIdentifier format:(int)format scale:(CGFloat)scale;
+@end
 
 @interface PSSpecifier (Missing)
 + (id)groupSpecifierWithHeader:(NSString *)header footer:(NSString *)footer;
@@ -34,19 +50,20 @@
 }
 
 - (void)addApplicationsToList:(NSMutableArray *)specifiers systemApps:(BOOL)systemApps {
-    NSArray *sortedDisplayIdentifiers;
-    NSString *predStr = systemApps ? @"isSystemApplication = TRUE" : @"isSystemApplication = FALSE";
-    NSDictionary *applications = [[%c(ALApplicationList) sharedApplicationList] applicationsFilteredUsingPredicate:[NSPredicate predicateWithFormat:predStr]
-                                                                                                       onlyVisible:YES
-                                                                                            titleSortedIdentifiers:&sortedDisplayIdentifiers];
-    // Sort the array
-    NSArray *orderedKeys = [applications keysSortedByValueUsingComparator:^NSComparisonResult(id obj1, id obj2) {
-        return [obj1 compare:obj2];
-    }];
+    NSString *type = systemApps ? @"System" : @"User";
+    NSMutableDictionary<NSString *, NSString *> *applications = [NSMutableDictionary new];
+    for (LSApplicationProxy *proxy in [[LSApplicationWorkspace defaultWorkspace] allInstalledApplications]) {
+        if (![proxy.applicationType isEqualToString:type] ||
+            [proxy.appTags containsObject:@"hidden"] ||
+            !proxy.localizedName.length)
+            continue;
+        applications[proxy.applicationIdentifier] = proxy.localizedName;
+    }
+
+    NSArray *orderedKeys = [applications keysSortedByValueUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
 
     NSDictionary *preferences = [NSDictionary dictionaryWithContentsOfFile:kPrefPath];
-    NSArray *disabledAppsList = preferences[kDisabledApps] ? : @[];
-    NSSet *disabledApps = [NSSet setWithArray:disabledAppsList];
+    NSSet *enabledApps = [NSSet setWithArray:preferences[kEnabledApps] ? : SADefaultEnabledApps()];
 
     // Add each application as a switch
     for (NSString *key in orderedKeys) {
@@ -58,10 +75,9 @@
                                                              cell:PSSwitchCell
                                                              edit:nil];
         [spec setProperty:key forKey:kKey];
-        [spec setProperty:@([disabledApps containsObject:key]) forKey:kDefault];
+        [spec setProperty:@([enabledApps containsObject:key]) forKey:kDefault];
 
-        UIImage *icon = [[%c(ALApplicationList) sharedApplicationList] iconOfSize:ALApplicationIconSizeSmall
-                                                             forDisplayIdentifier:key];
+        UIImage *icon = [UIImage _applicationIconImageForBundleIdentifier:key format:0 scale:[UIScreen mainScreen].scale];
         [spec setProperty:icon forKey:kIconImage];
 
         [specifiers addObject:spec];
@@ -73,15 +89,14 @@
     if (!preferences) preferences = [NSMutableDictionary new];
     NSString *key = [specifier propertyForKey:kKey];
 
-    NSArray *disabledAppsList = preferences[kDisabledApps] ? : @[];
-    NSMutableSet *disabledApps = [NSMutableSet setWithArray:disabledAppsList];
+    NSMutableSet *enabledApps = [NSMutableSet setWithArray:preferences[kEnabledApps] ? : SADefaultEnabledApps()];
 
     if ([value isEqualToNumber:@NO])
-        [disabledApps removeObject:key];
+        [enabledApps removeObject:key];
     else if ([value isEqualToNumber:@YES])
-        [disabledApps addObject:key];
+        [enabledApps addObject:key];
 
-    preferences[kDisabledApps] = [disabledApps allObjects];
+    preferences[kEnabledApps] = [enabledApps allObjects];
     [preferences writeToFile:kPrefPath atomically:YES];
 
     notify_post(kSettingsChanged);

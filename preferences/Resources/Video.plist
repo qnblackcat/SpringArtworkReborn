@@ -16,7 +16,7 @@
             <key>label</key>
             <string>Enabled</string>
             <key>PostNotification</key>
-            <string>se.nosskirneh.springartwork/settingsChanged</string>
+            <string>com.qn.springartworkreborn/settingsChanged</string>
         </dict>
 
 
@@ -45,7 +45,7 @@ Disabled: Always download video artwork. Normal artwork will be used as fallback
             <key>label</key>
             <string>Data saver</string>
             <key>PostNotification</key>
-            <string>se.nosskirneh.springartwork/spotifySettingsChanged</string>
+            <string>com.qn.springartworkreborn/spotifySettingsChanged</string>
         </dict>
     </array>
     <key>title</key>

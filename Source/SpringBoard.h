@@ -12,8 +12,8 @@ typedef enum AppearState {
 @property (nonatomic, assign) BOOL pulling;
 @property (nonatomic, retain) SAViewController *canvasNormalViewController;
 @property (nonatomic, retain) SAViewController *canvasFadeOutViewController;
-@property (nonatomic, retain) SBWallpaperEffectView *panelWallpaperEffectView; // iOS 11 and 12
-@property (nonatomic, retain) SBWallpaperEffectView *panelFadeOutWallpaperEffectView; // iOS 12
+@property (nonatomic, retain) SBWallpaperEffectView *panelWallpaperEffectView; // iOS 11 and 12, still present on 16/17
+@property (nonatomic, retain) SBWallpaperEffectView *panelFadeOutWallpaperEffectView; // still present on 16/17
 - (void)sa_checkCreationOfNormalController;
 - (void)sa_hideWallpaperView:(BOOL)hide;
 @end
@@ -50,25 +50,6 @@ typedef enum NowPlayingState {
 @end
 //---
 
-
-// iOS 12
-@interface SBHomeScreenBackdropView : UIView {
-    UIView *_materialView;
-    UIImageView *_blurredContentSnapshotImageView;
-}
-- (NSString *)sa_appSwitcherBackdropReason;
-@end
-
-@interface SBUIController : NSObject {
-    SBHomeScreenBackdropView *_homeScreenBackdropView; // iOS 12
-
-    // iOS 11.1.2 and below (11.3.1 unknown)
-    UIView *_homeScreenContentBackdropView;
-    UIImageView *_homeScreenBlurredContentSnapshotImageView;
-}
-@property (nonatomic, retain) SAViewController *canvasViewController;
-+ (id)sharedInstance;
-@end
 
 
 @class SBIcon;
@@ -219,7 +200,13 @@ typedef enum NowPlayingState {
 - (CGImage *)homescreenLightForegroundBlurImage;
 @end
 
-@interface SBWallpaperViewController : UIViewController <SBWallpaperControllerClass>
+@interface PBUIPosterWallpaperRemoteViewController : UIViewController
+@property (nonatomic) long long activeVariant; // 0: lockscreen, 1: homescreen
+@end
+
+@interface PBUIWallpaperViewController : UIViewController
+@property (nonatomic, retain) UIView *sharedWallpaperView;
+- (UIView *)wallpaperViewForVariant:(long long)variant;
 @end
 
 
@@ -262,6 +249,7 @@ typedef enum NowPlayingState {
 
 @protocol CoverSheetView
 @property (nonatomic, retain) SAViewController *canvasViewController;
+- (void)sa_updateFloatingLayer;
 @end
 
 @interface CSCoverSheetView : UIView<CoverSheetView>
@@ -281,19 +269,19 @@ typedef enum NowPlayingState {
 @interface CSCoverSheetViewController : UIViewController<CoverSheetViewController>
 @end
 
-@interface SBDashBoardViewController : UIViewController<CoverSheetViewController>
-@end
-
 @interface SBLockScreenManager : NSObject
-@property (nonatomic, readonly) SBDashBoardViewController *dashBoardViewController; // iOS 11 & 12
+@property (readonly) BOOL isUILocked;
 @property (nonatomic, readonly) CSCoverSheetViewController *coverSheetViewController; // iOS 13
 + (id)sharedInstance;
++ (SBLockScreenManager *)sharedInstanceIfExists;
 - (void)sa_playArtworkAnimation:(BOOL)play;
 @end
 
 @interface SBCoverSheetPresentationManager : NSObject
 @property (nonatomic, retain) SBCoverSheetPrimarySlidingViewController *coverSheetSlidingViewController;
 + (id)sharedInstance;
+- (BOOL)isPresented;
+- (BOOL)isVisible;
 @end
 
 
@@ -326,7 +314,7 @@ typedef enum {
 } AssertionLevel;
 
 
-@interface SBAppStatusBarSettingsAssertion : NSObject
+@interface SBWindowSceneStatusBarSettingsAssertion : NSObject
 @property (nonatomic, readonly) AssertionLevel level;
 @property (nonatomic, retain) _UILegibilitySettings *sa_legibilitySettings;
 @property (nonatomic, copy, readonly) SBMutableAppStatusBarSettings *settings;
@@ -334,11 +322,12 @@ typedef enum {
 @end
 
 
-@interface SBAppStatusBarAssertionManager : NSObject
-+ (id)sharedInstance;
+extern __weak id sa_statusBarAssertionManager;
+
+@interface SBWindowSceneStatusBarAssertionManager : NSObject
 - (SBMutableAppStatusBarSettings *)currentStatusBarSettings;
 - (void)_enumerateAssertionsToLevel:(unsigned long long)level
-                          withBlock:(void (^)(SBAppStatusBarSettingsAssertion *))completion;
+                          withBlock:(void (^)(SBWindowSceneStatusBarSettingsAssertion *))completion;
 @end
 
 
