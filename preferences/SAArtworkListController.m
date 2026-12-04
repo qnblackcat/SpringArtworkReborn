@@ -15,7 +15,10 @@
 @interface SAArtworkListController : SASettingsListController <HBColorPickerDelegate>
 @end
 
-@implementation SAArtworkListController
+@implementation SAArtworkListController {
+    /* Rotation speed and center size (group header + slider each), only shown while "Animate artwork" is on. */
+    NSArray<PSSpecifier *> *_rotationSpeedSpecifiers;
+}
 
 - (NSArray *)specifiers {
     if (!_specifiers)
@@ -29,13 +32,57 @@
 
     [self insertBlurredColoringModes];
     [self insertAppListSpecifier];
+    [self updateRotationSpeedVisibility];
 }
 
 - (void)reloadSpecifiers {
+    _rotationSpeedSpecifiers = nil;
     [super reloadSpecifiers];
 
     [self insertBlurredColoringModes];
     [self insertAppListSpecifier];
+    [self updateRotationSpeedVisibility];
+}
+
+- (void)updateRotationSpeedVisibility {
+    NSDictionary *preferences = [NSDictionary dictionaryWithContentsOfFile:kPrefPath];
+    [self setRotationSpeedVisible:[preferences[kAnimateArtwork] boolValue] animated:NO];
+}
+
+/* The size slider only makes sense while the center hole is on. */
+- (void)updateCenterSizeEnabled {
+    NSDictionary *preferences = [NSDictionary dictionaryWithContentsOfFile:kPrefPath];
+    id enabled = preferences[kArtworkCenterEnabled];
+    [self setCenterSizeEnabled:!enabled || [enabled boolValue]];
+}
+
+- (void)setCenterSizeEnabled:(BOOL)enabled {
+    PSSpecifier *slider = [self specifierForID:kArtworkCenterSizePercentage];
+    if (slider)
+        [super setEnabled:enabled forSpecifier:slider];
+}
+
+- (void)setRotationSpeedVisible:(BOOL)visible animated:(BOOL)animated {
+    if (!_rotationSpeedSpecifiers) {
+        PSSpecifier *group = [self specifierForID:@"rotationSpeedGroup"];
+        PSSpecifier *slider = [self specifierForID:kArtworkRotationSpeed];
+        PSSpecifier *centerGroup = [self specifierForID:@"centerSizeGroup"];
+        PSSpecifier *centerSlider = [self specifierForID:kArtworkCenterSizePercentage];
+        if (!group || !slider || !centerGroup || ![self specifierForID:kArtworkCenterEnabled] || !centerSlider)
+            return;
+        _rotationSpeedSpecifiers = @[group, slider, centerGroup, [self specifierForID:kArtworkCenterEnabled], centerSlider];
+    }
+
+    BOOL present = [self specifierForID:@"rotationSpeedGroup"] != nil;
+    if (visible == present)
+        return;
+
+    if (visible) {
+        [self insertContiguousSpecifiers:_rotationSpeedSpecifiers afterSpecifierID:kAnimateArtwork animated:animated];
+        dispatch_async(dispatch_get_main_queue(), ^{ [self updateCenterSizeEnabled]; });
+    }
+    else
+        [self removeContiguousSpecifiers:_rotationSpeedSpecifiers animated:animated];
 }
 
 - (void)presentStaticColorPicker {
@@ -85,6 +132,8 @@
                                                                                kOverrideTextColorMode]]];
     else if ([key isEqualToString:kArtworkBackgroundMode])
         [self checkStaticColorEnableStateWithKey:key preferences:preferences];
+    else if ([key isEqualToString:kArtworkCenterEnabled])
+        [self setCenterSizeEnabled:!preferences[key] || [preferences[key] boolValue]];
     else if ([key isEqualToString:kAnimateArtwork] && preferences[key])
         [super setEnabled:![preferences[key] boolValue]
              forSpecifier:[self specifierForID:kArtworkCornerRadiusPercentage]];
@@ -114,6 +163,9 @@
     } else if ([key isEqualToString:kAnimateArtwork]) {
         [super setEnabled:![value boolValue]
              forSpecifier:[self specifierForID:kArtworkCornerRadiusPercentage]];
+        [self setRotationSpeedVisible:[value boolValue] animated:YES];
+    } else if ([key isEqualToString:kArtworkCenterEnabled]) {
+        [self setCenterSizeEnabled:[value boolValue]];
     }
 
     [super setPreferenceValue:value specifier:specifier];

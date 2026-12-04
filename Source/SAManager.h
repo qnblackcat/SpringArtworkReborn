@@ -45,6 +45,8 @@ typedef enum UIImpactFeedbackStyle : NSInteger {
 /* Settings properties */
 @property (nonatomic, assign, readonly) BOOL onlyBackground;
 @property (nonatomic, assign, readonly) int artworkWidthPercentage;
+@property (nonatomic, assign, readonly) BOOL artworkCenterEnabled; // Center hole of the spinning artwork
+@property (nonatomic, assign, readonly) int artworkCenterSizePercentage; // Center hole of the spinning artwork, % of its width
 @property (nonatomic, assign, readonly) int artworkRotationSpeed; // Percent, 100 = one turn per 15 seconds
 @property (nonatomic, assign, readonly) int artworkYOffsetPercentage;
 @property (nonatomic, assign, readonly) BOOL shakeToPause;

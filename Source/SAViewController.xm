@@ -662,8 +662,17 @@ static void setNoInterruptionMusic(AVPlayer *player) {
     }
 }
 
+- (CGFloat)_centerHoleFraction {
+    if (!_manager.artworkCenterEnabled)
+        return 0;
+
+    int percentage = MIN(MAX(_manager.artworkCenterSizePercentage, kArtworkCenterSizeMin), kArtworkCenterSizeMax);
+    return percentage / 100.0f;
+}
+
 - (CALayer *)_createLayerArtworkOuterCD:(CGFloat)width {
-    CGFloat outerHoleWidth = width * 0.20f;
+    /* The ring around the hole is twice as wide as the hole itself. */
+    CGFloat outerHoleWidth = width * [self _centerHoleFraction] * 2;
     CGFloat dimensionLength = width / 2 - outerHoleWidth / 2;
     CGRect outerHoleFrame = CGRectMake(dimensionLength,
                                        dimensionLength,
@@ -681,7 +690,7 @@ static void setNoInterruptionMusic(AVPlayer *player) {
                                  width);
     UIBezierPath *beizerPath = [UIBezierPath bezierPathWithRect:allFrame];
 
-    CGFloat innerHoleWidth = width * 0.10f;
+    CGFloat innerHoleWidth = width * [self _centerHoleFraction];
     CGFloat dimensionLength = width / 2 - innerHoleWidth / 2;
     CGRect holeFrame = CGRectMake(dimensionLength,
                                   dimensionLength,

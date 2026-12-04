@@ -199,6 +199,8 @@
             <string>com.qn.springartworkreborn/settingsChanged</string>
         </dict>
         <dict>
+            <key>id</key>
+            <string>rotationSpeedGroup</string>
             <key>cell</key>
             <string>PSGroupCell</string>
             <key>label</key>
@@ -229,6 +231,60 @@
             <integer>300</integer>
             <key>default</key>
             <string>100</string>
+            <key>PostNotification</key>
+            <string>com.qn.springartworkreborn/settingsChanged</string>
+        </dict>
+
+        <!-- Center hole size (spinning artwork only) -->
+        <dict>
+            <key>id</key>
+            <string>centerSizeGroup</string>
+            <key>cell</key>
+            <string>PSGroupCell</string>
+            <key>label</key>
+            <string>Center</string>
+            <key>footerAlignment</key>
+            <integer>0</integer>
+            <key>footerText</key>
+            <string>Hole in the middle of the spinning artwork. Size is relative to the artwork width.</string>
+        </dict>
+        <dict>
+            <key>id</key>
+            <string>artworkCenterEnabled</string>
+            <key>cell</key>
+            <string>PSSwitchCell</string>
+            <key>cellClass</key>
+            <string>SASwitchTableCell</string>
+            <key>default</key>
+            <true/>
+            <key>key</key>
+            <string>artworkCenterEnabled</string>
+            <key>label</key>
+            <string>Center hole</string>
+            <key>PostNotification</key>
+            <string>com.qn.springartworkreborn/settingsChanged</string>
+        </dict>
+        <dict>
+            <key>id</key>
+            <string>artworkCenterSizePercentage</string>
+            <key>cell</key>
+            <string>PSSliderCell</string>
+            <key>defaults</key>
+            <string>com.qn.springartworkreborn</string>
+            <key>key</key>
+            <string>artworkCenterSizePercentage</string>
+            <key>isSegmented</key>
+            <true/>
+            <key>segmentCount</key>
+            <integer>15</integer>
+            <key>showValue</key>
+            <true/>
+            <key>min</key>
+            <integer>5</integer>
+            <key>max</key>
+            <integer>20</integer>
+            <key>default</key>
+            <string>10</string>
             <key>PostNotification</key>
             <string>com.qn.springartworkreborn/settingsChanged</string>
         </dict>

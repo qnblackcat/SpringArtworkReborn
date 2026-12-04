@@ -101,6 +101,8 @@ extern SAManager *manager;
 
     BOOL _animateArtwork;
     int _artworkRotationSpeed;
+    BOOL _artworkCenterEnabled;
+    int _artworkCenterSizePercentage;
     NSNumber *_blurRadius;
     int _artworkCornerRadiusPercentage;
     BOOL _canvasEnabled;
@@ -143,7 +145,9 @@ extern SAManager *manager;
                                                  name:kSBMediaNowPlayingAppChangedNotification
                                                object:nil];
 
-    if (_artworkEnabled)
+    /* While the tweak is disabled nothing may listen: _configureWithBundleID: (which filters by app)
+       is never reached then, so a subscription made here would never be undone. */
+    if (_enabled && _artworkEnabled)
         [self _subscribeToArtworkChanges];
 
     /* Needed by both pausing content with the media and hiding it after a pause. */
@@ -436,6 +440,12 @@ extern SAManager *manager;
     current = preferences[kArtworkRotationSpeed];
     _artworkRotationSpeed = current ? MAX([current intValue], 1) : 100;
 
+    current = preferences[kArtworkCenterEnabled];
+    _artworkCenterEnabled = !current || [current boolValue];
+
+    current = preferences[kArtworkCenterSizePercentage];
+    _artworkCenterSizePercentage = current ? [current intValue] : kArtworkCenterSizeDefault;
+
     current = preferences[kArtworkCornerRadiusPercentage];
     _artworkCornerRadiusPercentage = current ? [current intValue] : 10;
 
@@ -522,7 +532,7 @@ extern SAManager *manager;
         if (artworkEnabled != _artworkEnabled) {
             if (!artworkEnabled) {
                 [self _unsubscribeToArtworkChangesAndClean];
-            } else {
+            } else if (_enabled) {
                 [self _subscribeToArtworkChanges];
                 [self _requestManualUpdateToSpotify:NO];
             }
@@ -589,9 +599,10 @@ extern SAManager *manager;
                 _mode = Canvas;
                 _previousMode = Artwork;
             }
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [self _registerSpotifyNotifications];
-            });
+            if (_enabled)
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [self _registerSpotifyNotifications];
+                });
         }
     }
 
@@ -620,11 +631,22 @@ extern SAManager *manager;
         }
     }
 
-    BOOL updateArtworkFrames;
+    BOOL updateArtworkFrames = NO;
+
+    /* The center hole is part of the mask that is rebuilt together with the frames. */
+    current = preferences[kArtworkCenterSizePercentage];
+    if (current)
+        updateArtworkFrames = [current intValue] != _artworkCenterSizePercentage;
+
+    current = preferences[kArtworkCenterEnabled];
+    if (current && !updateArtworkFrames)
+        updateArtworkFrames = [current boolValue] != _artworkCenterEnabled;
+
     current = preferences[kArtworkWidthPercentage];
     if (current) {
         int artworkWidthPercentage = [current intValue];
-        updateArtworkFrames = artworkWidthPercentage != _artworkWidthPercentage;
+        if (!updateArtworkFrames)
+            updateArtworkFrames = artworkWidthPercentage != _artworkWidthPercentage;
     }
 
     current = preferences[kArtworkYOffsetPercentage];
@@ -837,7 +859,7 @@ extern SAManager *manager;
    own container and posts a notification, SpringBoard is allowed to read the container. */
 - (void)_readCanvasInfoFromSpotify {
     NSString *bundleID = _bundleID;
-    if (!isSpotify(bundleID))
+    if (!_enabled || !isSpotify(bundleID))
         return;
 
     NSURL *container = [[%c(LSApplicationProxy) applicationProxyForIdentifier:bundleID] dataContainerURL];
@@ -1419,6 +1441,9 @@ extern SAManager *manager;
 
 - (void)_nowPlayingChanged:(NSNotification *)notification {
     log(@"nowPlayingChanged: %@", notification.userInfo.allKeys);
+    if (!_enabled || (_bundleID && ![_enabledApps containsObject:_bundleID]))
+        return;
+
     // Reset these on track change
     _previousCanvasURL = nil;
     _previousCanvasAsset = nil;

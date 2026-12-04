@@ -83,6 +83,12 @@ extern NSString *const kOverrideTextColorMode;
 extern NSString *const kBlurRadius;
 extern NSString *const kAnimateArtwork;
 extern NSString *const kArtworkRotationSpeed;
+/* Diameter of the center hole of the spinning artwork, percent of the artwork width. */
+extern NSString *const kArtworkCenterEnabled;
+extern NSString *const kArtworkCenterSizePercentage;
+#define kArtworkCenterSizeDefault 10
+#define kArtworkCenterSizeMin 5
+#define kArtworkCenterSizeMax 20
 extern NSString *const kArtworkCornerRadiusPercentage;
 extern NSString *const kArtworkWidthPercentage;
 extern NSString *const kArtworkYOffsetPercentage;
